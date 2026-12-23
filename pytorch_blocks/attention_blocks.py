@@ -65,7 +65,7 @@ class MultiHeadAttention(nn.Module):
 
     def __init__(self, dim: int, num_heads: int = 8, dropout: float = 0.0,
                  bias: bool = True, causal: bool = False,
-                 vdim: Optional[int] = None) -> None:
+                 vdim: Optional[int] = None, proj: bool = True) -> None:
         super().__init__()
         if dim % num_heads != 0:
             raise ValueError("dim must be divisible by num_heads")
@@ -82,9 +82,13 @@ class MultiHeadAttention(nn.Module):
         # Separate q/k/v projections so the value stream may differ in feature
         # dim from query/key. q and k must land in `dim` (they form the QK^T
         # score); v stays in `vdim`, so the attention output is `vdim`.
-        self.q_proj = nn.Linear(dim, dim, bias=bias)
-        self.k_proj = nn.Linear(dim, dim, bias=bias)
-        self.v_proj = nn.Linear(self.vdim, self.vdim, bias=bias)
+        # proj=False skips the q/k/v projections: inputs are split into heads
+        # as-is (query/key must already be `dim` wide, value `vdim` wide).
+        self.proj = proj
+        if proj:
+            self.q_proj = nn.Linear(dim, dim, bias=bias)
+            self.k_proj = nn.Linear(dim, dim, bias=bias)
+            self.v_proj = nn.Linear(self.vdim, self.vdim, bias=bias)
         self.out_proj = nn.Linear(self.vdim, self.vdim, bias=bias)
 
     @typecheck
@@ -102,9 +106,11 @@ class MultiHeadAttention(nn.Module):
         B, Tq, _ = query.shape
         H, D, Dv = self.num_heads, self.head_dim, self.v_head_dim
 
-        q = self.q_proj(query).view(B, Tq,             H, D).transpose(1, 2)
-        k = self.k_proj(key).view(B, key.shape[1],     H, D).transpose(1, 2)
-        v = self.v_proj(value).view(B, value.shape[1], H, Dv).transpose(1, 2)
+        if self.proj:
+            query, key, value = self.q_proj(query), self.k_proj(key), self.v_proj(value)
+        q = query.view(B, Tq,           H, D).transpose(1, 2)
+        k = key.view(B, key.shape[1],   H, D).transpose(1, 2)
+        v = value.view(B, value.shape[1], H, Dv).transpose(1, 2)
 
         out = scaled_dot_product_attention(
             q, k, v, mask=mask,
