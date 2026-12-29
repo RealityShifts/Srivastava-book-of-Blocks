@@ -71,14 +71,27 @@ runtime by `beartype`. A wrong shape fails at the call with the expected and
 actual shapes. Set `CHECK_TYPES=0` in the environment to turn the checks into
 no-ops, for speed or for `torch.compile`.
 
-The same decorator also warns about large values: on every checked call, any
-float input, output, or (at the outermost checked call) module parameter with
-an element `|x| > 16`, or a NaN, raises a `MagnitudeWarning` naming the block
-and the tensor, every time it happens. Set `MAGNITUDE_LIMIT` to change the
-threshold, or `MAGNITUDE_LIMIT=0` to turn it off (it costs one device sync per
-checked call). It is independent of `CHECK_TYPES`. In Flax it also fires inside
-`jit` through `jax.debug.callback`; in PyTorch it is skipped while
-`torch.compile` traces.
+The same decorator also warns about large values (`MagnitudeWarning`), every
+time any number goes beyond `|x| > 16` or is NaN. It is independent of
+`CHECK_TYPES`.
+
+- **PyTorch** checks every float input and output of every checked call, and
+  every parameter of the outermost checked module. It also checks the output
+  of **every torch op run inside it** (`MAGNITUDE_INTERMEDIATES=0` to skip
+  these). For every `scaled_dot_product_attention` call, whoever makes it, it
+  checks the **attention scores** `q k^T * scale`, which fused kernels never
+  materialise. One warning per outermost forward lists each place by module
+  path, e.g. `blocks.13.attn (Rope3DSelfAttention.forward) > sdpa scores: max
+  |x| = 83`. Cost: one device sync per outermost forward, one `amax` per op,
+  one extra `q k^T` per attention call (about 1.75x slower forward on CPU in a
+  test). Nothing is checked while `torch.compile` traces.
+- **Flax** checks block inputs, outputs and parameters (not intermediates or
+  attention scores), also inside `jit`.
+
+`MAGNITUDE_LIMIT` sets the threshold (`0` turns it all off).
+`MAGNITUDE_IGNORE` is a regex on place names to leave out values that are big
+by design, such as RoPE or timestep angles before sin/cos, pixel coordinates,
+int8 ranges and masking sentinels. NaN is never left out.
 
 ## visualized: the architecture graph
 
