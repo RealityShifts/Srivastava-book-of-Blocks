@@ -71,6 +71,15 @@ runtime by `beartype`. A wrong shape fails at the call with the expected and
 actual shapes. Set `CHECK_TYPES=0` in the environment to turn the checks into
 no-ops, for speed or for `torch.compile`.
 
+The same decorator also warns about large values: on every checked call, any
+float input, output, or (at the outermost checked call) module parameter with
+an element `|x| > 16`, or a NaN, raises a `MagnitudeWarning` naming the block
+and the tensor, every time it happens. Set `MAGNITUDE_LIMIT` to change the
+threshold, or `MAGNITUDE_LIMIT=0` to turn it off (it costs one device sync per
+checked call). It is independent of `CHECK_TYPES`. In Flax it also fires inside
+`jit` through `jax.debug.callback`; in PyTorch it is skipped while
+`torch.compile` traces.
+
 ## visualized: the architecture graph
 
 Runs one real forward pass and writes the module graph, with shapes, parameter
